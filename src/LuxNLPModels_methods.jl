@@ -5,13 +5,28 @@ Evaluate the loss of `nlp` on `batch` with the network parameters `ps`, a `Compo
 The default method computes `nlp.loss_f(ŷ, y)` for a batch `(x, y)`.
 Add a method for another batch type to define another objective.
 """
-function local_loss(nlp::LuxNLPModel, ps, (x, y)::Tuple)
+function local_loss(nlp::AbstractLuxNLPModel, ps, (x, y)::Tuple)
   ŷ, _ = nlp.model(x, ps, nlp.st)
   return nlp.loss_f(ŷ, y)
 end
 
 loss_w(nlp, w, batch) = local_loss(nlp, ComponentArray(w, nlp.ps_axes), batch)
-gradient_loss_w(nlp, w, batch) = Zygote.gradient(w -> loss_w(nlp, w, batch), w)[1]
+
+_gradient_loss(nlp, w, batch) = Zygote.gradient(w -> loss_w(nlp, w, batch), w)[1]
+
+function gradient_loss_w(nlp, w, batch)
+  g = _gradient_loss(nlp, w, batch)
+  return isnothing(g) ? zero(w) : g
+end
+
+_withgradient_loss(nlp, w, batch) = Zygote.withgradient(w -> loss_w(nlp, w, batch), w)
+
+function _hprod_loss(nlp, w, v, batch)
+  T = promote_type(eltype(w), eltype(v))
+  return ForwardDiff.derivative(t -> gradient_loss_w(nlp, w .+ t .* v, batch), zero(T))
+end
+
+_hess_dense_loss(nlp, w, batch) = ForwardDiff.jacobian(w -> gradient_loss_w(nlp, w, batch), w)
 
 """
     f = obj(nlp, w)
@@ -21,7 +36,7 @@ Evaluate `f(w)`, the loss on the current training minibatch.
 function NLPModels.obj(nlp::AbstractLuxNLPModel, w::AbstractVector)
   @lencheck nlp.meta.nvar w
   increment!(nlp, :neval_obj)
-  return loss_w(nlp, w, nlp.current_training_minibatch)
+  return convert(eltype(w), loss_w(nlp, w, nlp.current_training_minibatch))
 end
 
 """
@@ -32,7 +47,8 @@ Evaluate `∇f(w)` in place, with Zygote.
 function NLPModels.grad!(nlp::AbstractLuxNLPModel, w::AbstractVector, g::AbstractVector)
   @lencheck nlp.meta.nvar w g
   increment!(nlp, :neval_grad)
-  g .= gradient_loss_w(nlp, w, nlp.current_training_minibatch)
+  ∇f = _gradient_loss(nlp, w, nlp.current_training_minibatch)
+  isnothing(∇f) ? fill!(g, zero(eltype(g))) : (g .= ∇f)
   return g
 end
 
@@ -45,16 +61,15 @@ function NLPModels.objgrad!(nlp::AbstractLuxNLPModel, w::AbstractVector, g::Abst
   @lencheck nlp.meta.nvar w g
   increment!(nlp, :neval_obj)
   increment!(nlp, :neval_grad)
-  batch = nlp.current_training_minibatch
-  f, ∇f = Zygote.withgradient(w -> loss_w(nlp, w, batch), w)
-  g .= ∇f[1]
-  return f, g
+  f, ∇f = _withgradient_loss(nlp, w, nlp.current_training_minibatch)
+  isnothing(∇f[1]) ? fill!(g, zero(eltype(g))) : (g .= ∇f[1])
+  return convert(eltype(w), f), g
 end
 
 """
     Hv = hprod!(nlp, w, v, Hv; obj_weight = 1)
 
-Evaluate `∇²f(w) v` in place, with ForwardDiff over Zygote.
+Evaluate `obj_weight * ∇²f(w) v` in place, with ForwardDiff over Zygote.
 """
 function NLPModels.hprod!(
   nlp::AbstractLuxNLPModel,
@@ -65,10 +80,24 @@ function NLPModels.hprod!(
 )
   @lencheck nlp.meta.nvar w v Hv
   increment!(nlp, :neval_hprod)
-  batch = nlp.current_training_minibatch
-  Hv .= ForwardDiff.derivative(t -> gradient_loss_w(nlp, w .+ t .* v, batch), zero(eltype(w)))
-  Hv .*= obj_weight
+  if iszero(obj_weight)
+    fill!(Hv, zero(eltype(Hv)))
+    return Hv
+  end
+  Hv .= obj_weight .* _hprod_loss(nlp, w, v, nlp.current_training_minibatch)
   return Hv
+end
+
+function NLPModels.hprod!(
+  nlp::AbstractLuxNLPModel,
+  w::AbstractVector,
+  y::AbstractVector,
+  v::AbstractVector,
+  Hv::AbstractVector;
+  obj_weight::Real = one(eltype(w)),
+)
+  @lencheck 0 y
+  return hprod!(nlp, w, v, Hv; obj_weight = obj_weight)
 end
 
 """
@@ -93,25 +122,26 @@ function NLPModels.hess_structure!(
 end
 
 """
-    vals = hess_coord!(nlp, w, y, vals; obj_weight = 1)
+    vals = hess_coord!(nlp, w, vals; obj_weight = 1)
 
 Lower triangle of the dense Hessian, by forward differentiation of the gradient.
-Not recommended beyond small networks: it costs `n(n+1)/2` storage and about `n`
+Not recommended beyond small CPU networks: it costs `n(n+1)/2` storage and about `n`
 Hessian-vector products.
 """
 function NLPModels.hess_coord!(
   nlp::AbstractLuxNLPModel,
   w::AbstractVector,
-  y::AbstractVector,
   vals::AbstractVector;
   obj_weight::Real = one(eltype(w)),
 )
   @lencheck nlp.meta.nvar w
-  @lencheck 0 y
   @lencheck nlp.meta.nnzh vals
   increment!(nlp, :neval_hess)
-  batch = nlp.current_training_minibatch
-  H = ForwardDiff.jacobian(w -> gradient_loss_w(nlp, w, batch), w)
+  if iszero(obj_weight)
+    fill!(vals, zero(eltype(vals)))
+    return vals
+  end
+  H = _hess_dense_loss(nlp, w, nlp.current_training_minibatch)
   n = nlp.meta.nvar
   k = 1
   for j = 1:n
@@ -120,4 +150,15 @@ function NLPModels.hess_coord!(
   end
   vals .*= obj_weight
   return vals
+end
+
+function NLPModels.hess_coord!(
+  nlp::AbstractLuxNLPModel,
+  w::AbstractVector,
+  y::AbstractVector,
+  vals::AbstractVector;
+  obj_weight::Real = one(eltype(w)),
+)
+  @lencheck 0 y
+  return hess_coord!(nlp, w, vals; obj_weight = obj_weight)
 end

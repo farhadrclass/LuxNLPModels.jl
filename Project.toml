@@ -1,5 +1,6 @@
 name = "LuxNLPModels"
 uuid = "e245c199-8969-42ae-9bd4-296c9b654a48"
+authors = ["JuliaSmoothOptimizers Contributors"]
 version = "0.1.0"
 
 [deps]
@@ -12,20 +13,28 @@ Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 Zygote = "e88e6eb3-aa80-5325-afca-941959d7151f"
 
 [compat]
+Adapt = "4"
+Aqua = "0.8"
 ComponentArrays = "0.15"
 ForwardDiff = "1"
+JLArrays = "0.5"
+JSOSolvers = "0.14"
 LinearAlgebra = "1"
 Lux = "1"
 NLPModels = "0.21"
+NLPModelsTest = "0.10"
 Random = "1"
+Test = "1"
 Zygote = "0.7"
 julia = "1.10"
 
 [extras]
 Adapt = "79e6a3ab-5dfb-504d-930d-738a2a938a0e"
+Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
 JLArrays = "27aeb0d3-9eb9-45fb-866b-73c2ecf80fcb"
 JSOSolvers = "10dff2fc-5484-5881-a0e0-c90441020f8a"
+NLPModelsTest = "7998695d-6960-4d3a-85c4-e1bceb8cd856"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["Adapt", "JLArrays", "JSOSolvers", "Test"]
+test = ["Adapt", "Aqua", "JLArrays", "JSOSolvers", "NLPModelsTest", "Test"]

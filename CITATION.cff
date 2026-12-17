@@ -1,0 +1,8 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+authors:
+  - name: "JuliaSmoothOptimizers Contributors"
+title: "LuxNLPModels.jl: An NLPModels Interface to Lux"
+version: 0.1.0
+license: MPL-2.0
+repository-code: "https://github.com/JuliaSmoothOptimizers/LuxNLPModels.jl"

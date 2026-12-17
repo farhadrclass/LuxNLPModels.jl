@@ -2,14 +2,15 @@
 # by minimizing the residuals u'(xᵢ) - cos(xᵢ) at collocation points xᵢ and u(0).
 
 using LuxNLPModels, Lux, NLPModels, JSOSolvers, ComponentArrays, Optimisers
-using LinearAlgebra, Printf, Random
+using Adapt, LinearAlgebra, Printf, Random
 using SolverCore: set_objective!, set_dual_residual!
 
 struct Collocation{A}
   x::A
 end
+Adapt.@adapt_structure Collocation
 
-function LuxNLPModels.local_residual(nlp::LuxNLSModel, ps, b::Collocation)
+function LuxNLPModels.local_residual(nlp::AbstractLuxNLSModel, ps, b::Collocation)
   u = StatefulLuxLayer{true}(nlp.model, ps, nlp.st)
   du = reshape(Lux.batched_jacobian(u, AutoForwardDiff(), b.x), 1, :)
   r = (du .- cos.(b.x)) ./ sqrt(size(b.x, 2))
@@ -28,7 +29,7 @@ function relative_error(nls, w)
 end
 
 # Full batch: Gauss-Newton type method on all the collocation points.
-nls = LuxNLSModel(model, [Collocation(x)]; ps = ps)
+nls = LuxNLSModel(model, [Collocation(x)]; ps = ps, jac_residual_available = false)
 stats = R2NLS(nls; subsolver = LSMRSubsolver, max_iter = 200, max_time = 300.0)
 err = relative_error(nls, stats.solution)
 @printf "R2NLS, full batch: relative error %.2e (%s, %d iterations)\n" err stats.status stats.iter
@@ -51,18 +52,18 @@ function minibatch_callback(k)
   return callback
 end
 
-nls = LuxNLSModel(model, batches; ps = ps)
+nls = LuxNLSModel(model, batches; ps = ps, jac_residual_available = false)
 callback = minibatch_callback(5)
-stats = R2NLS(nls; subsolver = LSMRSubsolver, callback, max_iter = 200, max_time = 300.0)
+stats = R2NLS(nls; subsolver = LSMRSubsolver, callback = callback, max_iter = 200, max_time = 300.0)
 err = relative_error(nls, stats.solution)
 @printf "R2NLS, minibatches: relative error %.2e (%s, %d iterations)\n" err stats.status stats.iter
 
 # Adam from the same initial point, one step per minibatch.
-nls = LuxNLSModel(model, batches; ps = ps)
+nls = LuxNLSModel(model, batches; ps = ps, jac_residual_available = false)
 w = copy(nls.meta.x0)
 g = similar(w)
 state = Optimisers.setup(Adam(1e-2), w)
-for epoch = 1:500
+for _ = 1:500
   while true
     grad!(nls, w, g)
     Optimisers.update!(state, w, g)
